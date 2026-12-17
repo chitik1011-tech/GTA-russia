@@ -5,6 +5,7 @@ const VehicleScript = preload("res://scripts/vehicle.gd")
 const TrafficScript = preload("res://scripts/traffic.gd")
 const MissionScript = preload("res://scripts/missions.gd")
 const HudScript = preload("res://scripts/hud.gd")
+const CombatScript = preload("res://scripts/combat.gd")
 const SAVE_PATH := "user://severograd-v1.json"
 const SPAWN := Vector3(0, 0.02, 0)
 const CAR_SPAWN := Vector3(2.4, 0, -7.5)
@@ -15,6 +16,14 @@ const WEATHER := ["Ясно", "Пасмурно", "Дождь"]
 var car
 var traffic
 var missions
+var combat
+var capture_pressure := 0.0
+var hidden_time := 0.0
+var escaped_stage := -1
+var capture_grace := 0.0
+var bump_cooldown := 0.0
+var graphics_mode := 1
+var graphics_button: Button
 var hud
 var player: CharacterBody3D
 var avatar: Node3D
@@ -43,6 +52,7 @@ var notice_for := 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	get_tree().quit_on_go_back = false
 	_configure_input()
 	_create_environment()
 	add_child(CityScript.new())
@@ -53,6 +63,10 @@ func _ready() -> void:
 	_make_player()
 	missions = MissionScript.new()
 	add_child(missions)
+	combat = CombatScript.new()
+	add_child(combat)
+	combat.finished.connect(_combat_finished)
+	missions.fight_requested.connect(_begin_combat)
 	traffic = TrafficScript.new()
 	add_child(traffic)
 	traffic.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -69,6 +83,7 @@ func _ready() -> void:
 	add_child(hud)
 	_make_pause()
 	_load_game()
+	_apply_graphics()
 	_update_camera(1.0, true)
 	print("GTA_RUSSIA_READY")
 
@@ -259,10 +274,10 @@ func _make_pause() -> void:
 	label.add_theme_font_size_override("font_size", 32)
 	stack.add_child(label)
 	var hint := Label.new()
-	hint.text = "WASD: движение  ·  E: машина  ·  F: разговор\nПробел: ручник  ·  G: гараж  ·  R: шумовой отвлекающий сигнал"
+	hint.text = "WASD: движение  ·  E: машина  ·  F: разговор\nПробел: ручник  ·  G: гараж  ·  R: импульс"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(hint)
-	for title in ["Продолжить", "Сохранить", "Вернуться к старту"]:
+	for title in ["Продолжить", "Сохранить", "Графика", "Вернуться к старту"]:
 		var button := Button.new()
 		button.text = title
 		button.custom_minimum_size.y = 51
@@ -271,6 +286,9 @@ func _make_pause() -> void:
 			button.pressed.connect(_toggle_pause)
 		elif title == "Сохранить":
 			button.pressed.connect(func() -> void: _save_game(); _toggle_pause())
+		elif title == "Графика":
+			graphics_button = button
+			button.pressed.connect(_cycle_graphics)
 		else:
 			button.pressed.connect(func() -> void: _recover(); _toggle_pause())
 	pause_menu.hide()
@@ -281,6 +299,8 @@ func _toggle_pause() -> void:
 	# Gameplay uses raw multitouch; standard menu controls need mouse emulation.
 	Input.emulate_mouse_from_touch = pause_menu.visible
 	engine.stream_paused = pause_menu.visible
+	if OS.has_feature("android"):
+		print("GTA_RUSSIA_PAUSED" if pause_menu.visible else "GTA_RUSSIA_RESUMED")
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause") and not event.is_echo():
@@ -297,11 +317,11 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_just_pressed("interact"):
 		missions.interact(_focus(), in_car)
 	if Input.is_action_just_pressed("action") and not in_car:
-		ring.position = player.position + Vector3.UP * 0.11
-		ring.scale = Vector3.ONE
-		ring.show()
-		click.play()
-		_notice("Шумовой сигнал", 1.0)
+		if combat.active:
+			combat.fire(player.position, -avatar.global_basis.z, _world_exclusions())
+			click.play()
+		else:
+			_notice("Импульс доступен в боевом задании.", 1.5)
 	if not in_car:
 		_move_player(delta)
 	else:
@@ -316,7 +336,8 @@ func _physics_process(delta: float) -> void:
 	if absf(_focus().x) > 183.0 or absf(_focus().z) > 183.0 or _focus().y < -8.0:
 		_recover()
 	missions.tick(delta, _focus(), in_car)
-	traffic.wanted = missions.wanted
+	combat.tick(delta, _focus(), in_car, _world_exclusions())
+	_update_pursuit(delta)
 	_update_camera(delta)
 
 func _process(delta: float) -> void:
@@ -342,6 +363,8 @@ func _process(delta: float) -> void:
 		autosave = 0.0
 		_save_game()
 	var task: String = missions.objective
+	if combat.active:
+		task = "Отключите автоматы охраны: %d" % combat.remaining
 	var marker := -1.0
 	var map_target := Vector2(INF, INF)
 	if missions.race_index >= 0 and missions.race_pin.visible:
@@ -358,8 +381,11 @@ func _process(delta: float) -> void:
 		task += "\nГараж: окраска и настройка / G"
 	hud.update_status({
 		"in_car": in_car, "speed": car.speed_kmh(), "damage": car.damage,
-		"objective": task, "dialogue": notice if notice_for > 0 else missions.dialogue,
-		"cash": missions.cash, "wanted": missions.wanted,
+		"objective": task, "dialogue": _active_dialogue(),
+		"cash": missions.cash, "wanted": traffic.wanted,
+		"health": combat.health, "combat_active": combat.active, "combat_remaining": combat.remaining,
+		"capture_pressure": capture_pressure, "garage_level": tune_level,
+		"garage_near": _focus().distance_to(GARAGE) < 9.0,
 		"weather": WEATHER[weather], "time": "%02d:%02d" % [int(clock_hours), int(fmod(clock_hours, 1.0) * 60)],
 		"marker_distance": marker,
 		"map_player": Vector2(_focus().x, _focus().z).snapped(Vector2.ONE),
@@ -387,6 +413,9 @@ func _focus() -> Vector3:
 	return car.position if in_car else player.position
 
 func _toggle_car() -> void:
+	if combat.active and not in_car:
+		_notice("Сначала завершите задание или покиньте его район.")
+		return
 	if not in_car and player.position.distance_to(car.position) > 5.7:
 		_notice("Подойдите к машине.")
 		return
@@ -420,18 +449,18 @@ func _use_garage() -> void:
 	if car.position.distance_to(GARAGE) > 10.0:
 		_notice("Подгоните машину к гаражу.")
 		return
-	var cost := 400 if tune_level == 0 else 150
+	var cost := 350 + tune_level * 300 if tune_level < 3 else 150
 	if missions.cash < cost:
 		_notice("Гараж: нужно %d ₽." % cost)
 		return
-	if tune_level == 0:
-		tune_level = 1
+	if tune_level < 3:
+		tune_level += 1
 		car.set_meta("garage_tune", tune_level)
 	missions.cash -= cost
 	car.damage = 0.0
 	paint_index = (paint_index + 1) % PAINTS.size()
 	car.paint(PAINTS[paint_index])
-	_notice("Гараж: восстановление, окраска и спортивная настройка.")
+	_notice("Гараж: кузов восстановлен, настройка уровня %d." % tune_level)
 	_save_game()
 
 func _update_camera(delta: float, instant := false) -> void:
@@ -478,7 +507,7 @@ func _save_game() -> void:
 		return
 	file.store_string(JSON.stringify({
 		"version": 1, "mission": missions.snapshot(), "clock": clock_hours,
-		"paint": paint_index, "tune": tune_level,
+		"paint": paint_index, "tune": tune_level, "graphics": graphics_mode,
 	}))
 	file.close()
 	DirAccess.rename_absolute(SAVE_PATH + ".tmp", SAVE_PATH)
@@ -493,7 +522,8 @@ func _load_game() -> void:
 		missions.restore(data.mission)
 	clock_hours = clampf(float(data.get("clock", 15.0)), 0.0, 23.999)
 	paint_index = clampi(int(data.get("paint", 0)), 0, PAINTS.size() - 1)
-	tune_level = clampi(int(data.get("tune", 0)), 0, 1)
+	tune_level = clampi(int(data.get("tune", 0)), 0, 3)
+	graphics_mode = clampi(int(data.get("graphics", 1)), 0, 2)
 	car.set_meta("garage_tune", tune_level)
 	car.paint(PAINTS[paint_index])
 
@@ -511,3 +541,80 @@ func _exit_tree() -> void:
 	if is_instance_valid(click):
 		click.stop()
 	Input.emulate_mouse_from_touch = false
+
+func _world_exclusions() -> Array[RID]:
+	return [player.get_rid(), car.get_rid()]
+
+func _begin_combat(center: Vector3) -> void:
+	if not combat.active:
+		combat.start(center, 4)
+
+func _combat_finished(won: bool) -> void:
+	missions.combat_result(won)
+	if not won:
+		_recover()
+	else:
+		_save_game()
+
+func _active_dialogue() -> String:
+	if notice_for > 0.0:
+		return notice
+	if combat.feedback_time > 0.0:
+		return combat.feedback
+	return missions.dialogue
+
+func _update_pursuit(delta: float) -> void:
+	bump_cooldown = maxf(0.0, bump_cooldown - delta)
+	if in_car and bump_cooldown == 0.0 and traffic.has_method("civilian_bump"):
+		var impact: float = traffic.civilian_bump(car.position, car.velocity)
+		if impact > 3.0:
+			car.damage = minf(100.0, car.damage + clampf(impact * 1.3, 5.0, 30.0))
+			car.velocity *= 0.48
+			bump_cooldown = 1.15
+	capture_grace = maxf(0.0, capture_grace - delta)
+	var wanted_now: int = missions.wanted
+	if escaped_stage == missions.stage or capture_grace > 0.0 or combat.active:
+		wanted_now = 0
+	traffic.wanted = wanted_now
+	if wanted_now == 0:
+		capture_pressure = 0.0
+		hidden_time = 0.0
+		return
+	var distance: float = traffic.nearest_patrol_distance(_focus())
+	var pressure: float = traffic.capture_pressure(_focus(), absf(car.speed_kmh()) if in_car else 0.0)
+	if pressure > 0.0:
+		capture_pressure = minf(1.0, capture_pressure + delta * pressure * 0.55)
+	else:
+		capture_pressure = maxf(0.0, capture_pressure - delta * 0.39)
+	if distance > 49.0:
+		hidden_time += delta
+	else:
+		hidden_time = maxf(0.0, hidden_time - delta * 2.0)
+	if hidden_time > 10.0:
+		escaped_stage = missions.stage
+		traffic.wanted = 0
+		_notice("Патруль потерял след.")
+	if capture_pressure >= 1.0:
+		var fee := mini(250, int(missions.cash))
+		missions.cash -= fee
+		missions.on_capture()
+		capture_grace = 18.0
+		capture_pressure = 0.0
+		_recover()
+		_notice("Патруль остановил вас. Штраф: %d ₽. Задание можно продолжить." % fee, 4.0)
+		_save_game()
+
+func _cycle_graphics() -> void:
+	graphics_mode = (graphics_mode + 1) % 3
+	_apply_graphics()
+	_save_game()
+
+func _apply_graphics() -> void:
+	var modes := ["Экономия (30 кадров/с)", "Баланс (45 кадров/с)", "Качество (60 кадров/с)"]
+	var scales := [0.72, 0.88, 1.0]
+	var limits := [30, 45, 60]
+	Engine.max_fps = limits[graphics_mode] if DisplayServer.get_name() != "headless" else 0
+	get_viewport().scaling_3d_scale = scales[graphics_mode]
+	sun.shadow_enabled = graphics_mode > 0
+	if is_instance_valid(graphics_button):
+		graphics_button.text = "Графика: %s" % modes[graphics_mode]

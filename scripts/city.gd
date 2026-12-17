@@ -1,5 +1,5 @@
 extends Node3D
-## Deterministic, original geometry for Severorechensk. World coordinates are metres.
+## Deterministic, original geometry for Severograd. World coordinates are metres.
 
 const STEP := 36.0
 const EDGE := 180.0
@@ -41,9 +41,11 @@ func _ready() -> void:
 			mat.emission = mat.albedo_color * 0.43
 		_materials[key] = mat
 	_roads()
+	_tram_boulevard()
 	for x in range(-5, 5):
 		for z in range(-5, 5):
 			_block(x, z)
+	_central_plaza(Vector3(-18, 0, -18))
 	_batch(_boxes, _box_mesh)
 	_batch(_rounds, _tree_mesh)
 	_boxes.clear()
@@ -122,7 +124,9 @@ func _block(gx: int, gz: int) -> void:
 	_solid(body, Vector3(0, -0.025, 0), Vector3(pave, 0.11, pave))
 	for s in [-1, 1]:
 		_lamppost(c + Vector3(11.25 * s, 0, 11.25 * s), s)
-	if Vector2i(gx, gz) in [Vector2i(-1, -1), Vector2i(1, -2), Vector2i(-3, 2), Vector2i(3, 3)]:
+	if Vector2i(gx, gz) == Vector2i(-1, -1):
+		return
+	if Vector2i(gx, gz) in [ Vector2i(1, -2), Vector2i(-3, 2), Vector2i(3, 3)]:
 		_park(c)
 		return
 	if Vector2i(gx, gz) == Vector2i(0, -1):
@@ -201,6 +205,7 @@ func _cinema(c: Vector3, body: StaticBody3D) -> void:
 	for x in [-7.7, -3.8, 3.8, 7.7]:
 		_visual("tile", c + Vector3(x, 1.48, 4.7), Vector3(0.42, 2.75, 0.42))
 	_sign("КИНОТЕАТР  «МАЯК»", c + Vector3(0, 6.24, 3.49), Color("#f3d9b2"), 54)
+	_cinema_mosaic(c + Vector3(-9.13, 4.65, -2.8))
 
 func _station(c: Vector3, body: StaticBody3D) -> void:
 	_apartment(c, body, Vector3(0, 0, -3.1), 18.4, 9.5, 6.6, "ochre")
@@ -218,3 +223,49 @@ func _sign(value: String, p: Vector3, color: Color, font: int) -> void:
 	panel.pixel_size = 0.017
 	panel.modulate = color
 	add_child(panel)
+
+func _tram_boulevard() -> void:
+	# All rail meshes are flush scenery; traffic and player keep the original road.
+	for part in range(-5, 5):
+		var z := (part + 0.5) * STEP
+		for rail in [-3.3, -2.1, 2.1, 3.3]:
+			_visual("metal", Vector3(rail, 0.032, z), Vector3(0.06, 0.019, STEP))
+		for lane in [-2.7, 2.7]:
+			_visual("metal", Vector3(lane, 5.84, z), Vector3(0.028, 0.028, STEP))
+		var mast_x := 7.25 if part % 2 == 0 else -7.25
+		_visual("metal", Vector3(mast_x, 3.0, z), Vector3(0.18, 5.90, 0.18))
+		_visual("metal", Vector3(mast_x * 0.25, 5.86, z), Vector3(11.0, 0.035, 0.035))
+	for z in [-49.0, 50.0]:
+		_visual("green", Vector3(9.25, 2.61, z), Vector3(3.2, 0.14, 1.30))
+		_visual("glass", Vector3(9.85, 1.53, z), Vector3(0.07, 2.16, 2.85))
+		for dz in [-1.4, 1.4]:
+			_visual("metal", Vector3(9.87, 1.35, z + dz), Vector3(0.12, 2.65, 0.12))
+		_visual("trunk", Vector3(9.42, 0.67, z), Vector3(0.65, 0.12, 2.1))
+		_sign("ТРАМВАЙ   01", Vector3(8.7, 2.94, z + 1.1), Color("#f1e4c9"), 30)
+
+func _central_plaza(c: Vector3) -> void:
+	_visual("gray", c + Vector3(0, 0.15, 0), Vector3(15.1, 0.035, 15.1))
+	for i in range(-3, 4):
+		_visual("tile", c + Vector3(i * 2.1, 0.174, 0), Vector3(0.05, 0.008, 15.1))
+		_visual("tile", c + Vector3(0, 0.175, i * 2.1), Vector3(15.1, 0.008, 0.05))
+	_visual("gray", c + Vector3(0, 0.32, 0), Vector3(4.65, 0.33, 4.65))
+	_visual("water", c + Vector3(0, 0.51, 0), Vector3(4.08, 0.038, 4.08))
+	_visual("tile", c + Vector3(0, 0.66, 0), Vector3(1.6, 0.31, 1.6))
+	for i in range(5):
+		var width := 0.92 - i * 0.1
+		_visual("green", c + Vector3(0, 0.95 + i * 0.32, 0), Vector3(width, 0.34, width))
+	_visual("lamp", c + Vector3(0, 2.52, 0), Vector3(0.52, 0.26, 0.52))
+	_sign("ПЛОЩАДЬ  РЕЧНИКОВ", c + Vector3(0, 0.92, 2.37), Color("#efe2c9"), 31)
+
+func _cinema_mosaic(p: Vector3) -> void:
+	_visual("gray", p, Vector3(0.14, 4.0, 6.68))
+	for row in range(9):
+		for col in range(15):
+			var key := "green" if row < 3 else "blue"
+			if (Vector2(col, row) - Vector2(10.3, 6.1)).length_squared() < 7.9:
+				key = "ochre"
+			if row in [2, 3, 4, 5, 6] and col in [4, 5]:
+				key = "tile" if row % 2 == 0 else "accent"
+			if row >= 7 and col in [3, 4, 5, 6]:
+				key = "tile" if row == 7 else "accent"
+			_visual(key, p + Vector3(-0.085, (row - 4) * 0.425, (col - 7) * 0.425), Vector3(0.045, 0.40, 0.40))

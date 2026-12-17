@@ -54,7 +54,7 @@ func _run() -> void:
 	game.missions.interact(Vector3(72, 0, 108), true)
 	game.missions.interact(Vector3(-72, 0, 108), true)
 	game.missions.interact(Vector3(-36, 0, 0), false)
-	require(game.missions.stage == 5 and game.missions.wanted == 0, "story resolves and clears wanted level")
+	require(game.missions.stage == 5 and game.missions.wanted == 0, "first arc clears wanted while retaining new story")
 	game.missions.interact(Vector3(0, 0, 72), true)
 	for gate in [Vector3(36, 0, 72), Vector3(36, 0, 144), Vector3(-36, 0, 144), Vector3(-36, 0, 72), Vector3(0, 0, 72)]:
 		game.missions.tick(1.0, gate, true)
@@ -63,6 +63,45 @@ func _run() -> void:
 	game.missions.restore({})
 	game._load_game()
 	require(game.missions.stage == 5 and game.missions.race_best > 0.0, "save is read back through game session")
+
+	var arena := Vector3(108, 0, -108)
+	game.missions.interact(Vector3(72, 0, -36), false)
+	game.missions.interact(Vector3(108, 0, -72), false)
+	require(game.missions.stage == 7, "old stage-five save continues into the second arc")
+	game.missions.interact(arena, true)
+	require(not game.combat.active, "arena cannot start while driving")
+	game.player.position = arena
+	game.missions.interact(arena, false)
+	require(game.combat.active and game.combat.remaining == 4, "combat scene spawns through story interaction")
+	game.combat.tick(0.016, arena + Vector3(45, 0, 0), false, game._world_exclusions())
+	require(not game.combat.active and game.missions.stage == 7, "combat failure remains retryable")
+	game.player.position = arena
+	game.missions.interact(arena, false)
+	for i in range(4):
+		if game.combat.opponents.is_empty():
+			break
+		var robot: Node3D = game.combat.opponents[0].actor
+		var aim := (robot.position - arena).normalized()
+		for shot in range(2):
+			game.combat.cooldown = 0.0
+			game.combat.fire(arena, aim, game._world_exclusions())
+	require(game.missions.stage == 8 and not game.combat.active, "pulses clear the encounter and advance story")
+	game.missions.interact(Vector3(0, 0, -144), false)
+	game.missions.interact(Vector3(-108, 0, -108), false)
+	require(game.missions.stage == 10, "new campaign can reach its ending")
+	var before_courier: int = game.missions.cash
+	game.missions.interact(Vector3(-108, 0, 36), false)
+	game.missions.interact(Vector3(-108, 0, 72), false)
+	require(game.missions.courier_done and game.missions.cash == before_courier + 550, "courier task pays once")
+	game.car.position = Vector3(36, 0, 12)
+	game.player.position = Vector3(37, 0, 12)
+	game._use_garage()
+	game._use_garage()
+	require(game.tune_level == 2 and game.car.get_meta("garage_tune") == 2, "garage has persistent successive upgrades")
+	game._save_game()
+	game.missions.restore({})
+	game._load_game()
+	require(game.missions.stage == 10 and game.missions.courier_done and game.tune_level == 2, "expanded game state persists")
 	game.queue_free()
 	await process_frame
 	if failures.is_empty():

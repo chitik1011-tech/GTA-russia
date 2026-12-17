@@ -11,7 +11,12 @@ unset ANDROID_SDK_HOME
 mkdir -p "$ANDROID_AVD_HOME"
 # Do not leave an emulator behind when an assertion fails.
 cleanup() {
+  local rc=$?
   timeout 12 adb logcat -d -v brief >"$out/logcat.txt" 2>&1 || true
+  if (( rc != 0 )); then
+    timeout 10 adb shell dumpsys activity activities >"$out/activities-failed.txt" 2>&1 || true
+    timeout 10 adb exec-out screencap -p >"$out/severograd-failed.png" 2>/dev/null || true
+  fi
   timeout 8 adb emu kill >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -93,13 +98,18 @@ PYTHON
 adb shell input swipe "$move_x" "$move_y" "$move_x" "$move_y" 1250
 adb shell input swipe "$car_x" "$car_y" "$car_x" "$car_y" 140
 wait_for_game_log() {
-  local marker="$1"
+  local marker="$1" baseline="${2:-0}" observed
   for attempt in $(seq 1 12); do
     adb logcat -d --pid="$pid" -v brief >"$out/game.txt"
-    grep -Fq "$marker" "$out/game.txt" && return 0
+    observed="$(grep -Fc "$marker" "$out/game.txt" || true)"
+    (( observed > baseline )) && return 0
+    if [[ "$(adb shell pidof -s "$package" | tr -d '\r' || true)" != "$pid" ]]; then
+      echo "Game process stopped while waiting for $marker" >&2
+      return 1
+    fi
     sleep 1
   done
-  echo "Missing game state after touch: $marker" >&2
+  echo "Missing game-state marker after input: $marker" >&2
   return 1
 }
 wait_for_game_log GTA_RUSSIA_ENTERED_CAR
@@ -107,4 +117,21 @@ adb shell input swipe "$gas_x" "$gas_y" "$gas_x" "$gas_y" 1400
 wait_for_game_log GTA_RUSSIA_DRIVING
 adb exec-out screencap -p >"$out/severograd-driving.png"
 echo 'Verified walking to the car, entering it, and accelerating via Android touch.'
+# Android BACK must transition the existing game process into pause and back out.
+# Compare log marker counts so an earlier resume cannot satisfy the new assertion.
+paused_before="$(grep -Fc GTA_RUSSIA_PAUSED "$out/game.txt" || true)"
+adb shell input keyevent KEYCODE_BACK
+wait_for_game_log GTA_RUSSIA_PAUSED "$paused_before"
+adb exec-out screencap -p >"$out/severograd-paused.png"
+test -s "$out/severograd-paused.png"
+resumed_before="$(grep -Fc GTA_RUSSIA_RESUMED "$out/game.txt" || true)"
+adb shell input keyevent KEYCODE_BACK
+wait_for_game_log GTA_RUSSIA_RESUMED "$resumed_before"
+[[ "$(adb shell pidof -s "$package" | tr -d '\r')" == "$pid" ]]
+adb shell dumpsys activity activities >"$out/activities.txt"
+grep -E 'mResumedActivity|topResumedActivity' "$out/activities.txt" | grep -F "$package/"
+if grep -E 'FATAL EXCEPTION|Fatal signal|SCRIPT ERROR|Parse Error' "$out/game.txt"; then
+  exit 1
+fi
+echo 'Verified pause and resume with the Android Back key in the same game process.'
 echo 'APK installed, booted to the game, and stayed resumed on the API 35 x86_64 emulator.'

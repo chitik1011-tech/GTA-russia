@@ -9,6 +9,8 @@ const PATROLS := 3
 const RESIDENTS := 30
 const LANE := 2.45
 const SIDEWALK := 6.45
+const CAPTURE_RADIUS := 13.0
+const CAPTURE_SPEED_KMH := 38.0
 const STEPS := [Vector2i.RIGHT, Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN]
 const PAINT := [Color("#984643"), Color("#395876"), Color("#a5a9a4"), Color("#bf8a37"),
 	Color("#343b42"), Color("#7d9082"), Color("#ede3cc")]
@@ -125,7 +127,7 @@ func _choose_exit(car: Vehicle, preceding: Vector2i) -> Vector2i:
 		return preceding
 	if not car.police or wanted == 0 or not is_instance_valid(target):
 		return exits[rng.randi_range(0, exits.size() - 1)]
-	var t := target.global_position
+	var t := to_local(target.global_position)
 	var goal := Vector2(t.x, t.z) / GRID
 	var best: Vector2i = exits[0]
 	var best_cost := INF
@@ -147,6 +149,14 @@ func _process(delta: float) -> void:
 		var cruise := car.cruise
 		if car.police and wanted > 0:
 			cruise = 12.0 + wanted * 2.4
+			if is_instance_valid(target):
+				var player := to_local(target.global_position)
+				var delta_to_player := player - car.position
+				var forward := Vector3.FORWARD.rotated(Vector3.UP, car.heading)
+				if absf(delta_to_player.y) < 3.0 and delta_to_player.length_squared() < CAPTURE_RADIUS * CAPTURE_RADIUS:
+					# Ease off around the player without locking the lane.
+					var ahead := delta_to_player.dot(forward)
+					cruise = clampf((ahead - 3.0) * 1.5, 1.5, cruise)
 		for other in cars:
 			if car != other and car.node == other.node and car.next == other.next:
 				var gap := other.distance - car.distance
@@ -172,6 +182,55 @@ func _process(delta: float) -> void:
 		_draw_car(i, car)
 	for i in people.size():
 		_draw_person(i, people[i])
+
+## Nearest patrol in world metres, or INF when none has been positioned.
+func nearest_patrol_distance(at: Vector3) -> float:
+	var local_at := to_local(at)
+	var best_squared := INF
+	for car in cars:
+		if car.police and car.position != Vector3.ZERO:
+			best_squared = minf(best_squared, local_at.distance_squared_to(car.position))
+	return sqrt(best_squared)
+
+## 0..1 normalized proximity pressure. The caller integrates it and handles cooldown.
+## No pressure when not wanted, out of range, or going fast enough to get away.
+func capture_pressure(at: Vector3, player_speed_kmh: float) -> float:
+	if wanted <= 0:
+		return 0.0
+	var distance := nearest_patrol_distance(at)
+	var proximity := 1.0 - smoothstep(3.0, CAPTURE_RADIUS, distance)
+	var slow_factor := 1.0 - smoothstep(9.0, CAPTURE_SPEED_KMH, absf(player_speed_kmh))
+	return proximity * slow_factor
+
+## Relative closing speed in metres/sec for a civilian contact, or zero.
+## Contacts are non-blocking: the caller can apply light damage/braking with a cooldown.
+## Pass the player's car centre and world-space velocity.
+func civilian_bump(at: Vector3, player_velocity: Vector3) -> float:
+	var local_at := to_local(at)
+	if absf(local_at.y) > 1.55:
+		return 0.0
+	var local_velocity := global_basis.inverse() * player_velocity
+	local_velocity.y = 0.0
+	if local_velocity.length_squared() < 1.0:
+		return 0.0
+	var strongest := 0.0
+	for car in cars:
+		if car.police or car.position == Vector3.ZERO:
+			continue
+		var offset := car.position - local_at
+		offset.y = 0.0
+		if offset.length_squared() > 15.0:
+			continue
+		var frame := Basis(Vector3.UP, car.heading)
+		var aligned := frame.transposed() * offset
+		if absf(aligned.x) > 1.52 or absf(aligned.z) > 3.15:
+			continue
+		var relative := local_velocity - (frame * Vector3.FORWARD) * car.speed
+		var contact_normal := offset.normalized() if offset.length_squared() > 0.01 else local_velocity.normalized()
+		var closing := relative.dot(contact_normal)
+		if closing > 1.5:
+			strongest = maxf(strongest, closing)
+	return strongest
 
 func _draw_car(index: int, car: Vehicle) -> void:
 	var base := Transform3D(Basis(Vector3.UP, car.heading), car.position)

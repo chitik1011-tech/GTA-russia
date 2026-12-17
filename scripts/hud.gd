@@ -7,7 +7,7 @@ const WALK := [
 	[&"left", "←", "ВЛЕВО", 54, 600, 94, 82],
 	[&"back", "↓", "НАЗАД", 156, 610, 94, 82],
 	[&"right", "→", "ВПРАВО", 258, 600, 94, 82],
-	[&"action", "×", "ДЕЙСТВИЕ", 1148, 598, 108, 94],
+	[&"action", "×", "ИМПУЛЬС", 1148, 598, 108, 94],
 	[&"vehicle", "↔", "В МАШИНУ", 912, 604, 104, 88],
 	[&"interact", "•", "ЗАДАНИЕ", 1030, 604, 104, 88],
 ]
@@ -75,8 +75,10 @@ func update_status(data: Dictionary) -> void:
 	var changed := false
 	for key: String in data:
 		var value: Variant = data[key]
-		if key == "speed" or key == "damage" or key == "marker_distance":
+		if key == "speed" or key == "damage" or key == "marker_distance" or key == "health":
 			value = roundf(float(value))
+		elif key == "capture_pressure":
+			value = snappedf(float(value), 0.01)
 		if _state.get(key) != value:
 			_state[key] = value
 			changed = true
@@ -232,6 +234,7 @@ func _draw_hud() -> void:
 		_text("РОЗЫСК", Vector2(155, 108), 13, C_ALERT)
 
 	_draw_map()
+	_draw_player_status(in_car, wanted)
 
 	if not objective.is_empty():
 		var lines := _wrap(objective, 21, 494, 2)
@@ -296,12 +299,41 @@ func _map_point(world: Vector2, map: Rect2) -> Vector2:
 	var fraction := (world + Vector2(180.0, 180.0)) / 360.0
 	return map.position + fraction.clamp(Vector2.ZERO, Vector2.ONE) * map.size
 
+func _draw_player_status(in_car: bool, wanted: int) -> void:
+	var health := clampf(float(_state.get("health", 100)), 0.0, 100.0)
+	var pressure := clampf(float(_state.get("capture_pressure", 0.0)), 0.0, 1.0)
+	var combat := bool(_state.get("combat_active", false))
+	var next_y := 91.0
+	if combat:
+		var color := C_ALERT if health <= 30.0 else C_ACCENT
+		_panel(Rect2(981, next_y, 275, 94), C_PANEL, C_ALERT)
+		_text("СТОЛКНОВЕНИЕ: %d" % int(_state.get("combat_remaining", 0)), Vector2(997, next_y + 24), 15, C_ALERT)
+		_text("Здоровье: %d / 100" % roundi(health), Vector2(997, next_y + 52), 17, color)
+		_view.draw_rect(Rect2(997, next_y + 69, 244, 5), C_LINE)
+		_view.draw_rect(Rect2(997, next_y + 69, 244.0 * health / 100.0, 5), color)
+		next_y += 105.0
+	if wanted > 0 or pressure > 0.0:
+		_panel(Rect2(981, next_y, 275, 70), C_PANEL, C_ALERT if pressure >= 0.65 else C_LINE)
+		_text("ПРЕСЛЕДОВАНИЕ", Vector2(997, next_y + 22), 13, C_ALERT)
+		_text("Риск задержания: %d%%" % roundi(pressure * 100.0), Vector2(997, next_y + 46), 17)
+		_view.draw_rect(Rect2(997, next_y + 55, 244, 5), C_LINE)
+		_view.draw_rect(Rect2(997, next_y + 55, 244.0 * pressure, 5), C_ALERT)
+	if in_car and bool(_state.get("garage_near", false)):
+		var level := clampi(int(_state.get("garage_level", 0)), 0, 3)
+		_panel(Rect2(24, 305, 295, 62), C_PANEL, C_ACCENT)
+		_text("ГАРАЖ РЯДОМ", Vector2(38, 328), 13, C_ACCENT)
+		_text("Тюнинг: максимум" if level == 3 else "Тюнинг: уровень %d из 3" % level, Vector2(38, 352), 18)
+
 func _draw_control(def: Array) -> void:
 	var rect := _button_rect(def)
 	var pressed := _fingers.values().has(def[0])
 	var is_pause: bool = def[0] == &"pause"
 	var fill := Color(0.14, 0.36, 0.37, 0.91) if pressed else Color(0.03, 0.08, 0.09, 0.69)
 	var border := C_ACCENT if pressed else Color(0.46, 0.66, 0.68, 0.6)
+	if not pressed and def[0] == &"garage" and bool(_state.get("garage_near", false)):
+		border = C_ACCENT
+	elif not pressed and def[0] == &"action" and bool(_state.get("combat_active", false)):
+		border = C_ALERT
 	_panel(rect, fill, border, 15)
 	if is_pause:
 		_text("Ⅱ", rect.position + Vector2(14, 33), 23, C_ACCENT)

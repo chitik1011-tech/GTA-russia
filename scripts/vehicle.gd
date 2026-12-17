@@ -2,6 +2,17 @@ extends CharacterBody3D
 ## Izar 1700: fictional compact sedan. Wheelbase and forces are in metres/SI.
 var controlled: bool = false
 var damage: float = 0.0
+var drive_tune: int:
+	get:
+		return clampi(int(get_meta("garage_tune", 0)), 0, 3)
+	set(value):
+		set_meta("garage_tune", clampi(value, 0, 3))
+var slip_amount: float = 0.0
+var _paint_color: Color = Color("#49777f")
+var _front_bumper: MeshInstance3D
+var _front_lamps: Array[MeshInstance3D] = []
+var _hood_crease: MeshInstance3D
+var _visual_damage := -1.0
 var _body_paint: StandardMaterial3D
 var _brake_light: StandardMaterial3D
 var _front_knuckles: Array[Node3D] = []
@@ -31,6 +42,8 @@ func _ready() -> void:
 
 
 func paint(color: Color) -> void:
+	_paint_color = color
+	_visual_damage = -1.0
 	if _body_paint == null:
 		_body_paint = _material(color, 0.48, 0.29)
 	else:
@@ -69,7 +82,7 @@ func _physics_process(dt: float) -> void:
 	var front_angle := _steer * limit
 	if throttle > 0.01:
 		var drive_health := lerpf(1.0, 0.46, clampf(damage / 100.0, 0.0, 1.0))
-		var tuning := 1.0 + 0.15 * clampf(float(get_meta("garage_tune", 0)), 0.0, 1.0)
+		var tuning := 1.0 + 0.15 * drive_tune
 		var pull := 8.6 * drive_health * tuning * (1.0 - clampf(longitudinal / 45.0, 0.0, 0.96))
 		if longitudinal < -0.5:
 			longitudinal = move_toward(longitudinal, 0.0, throttle * 14.0 * dt)
@@ -82,7 +95,7 @@ func _physics_process(dt: float) -> void:
 			longitudinal = move_toward(longitudinal, -7.5, brake * 5.2 * dt)
 	longitudinal = move_toward(longitudinal, 0.0, dt * (0.32 + longitudinal * longitudinal * 0.0065))
 	longitudinal = move_toward(longitudinal, 0.0, dt * handbrake * 5.8)
-	var grip := lerpf(5.5, 0.82, handbrake)
+	var grip := lerpf(5.5 + 0.65 * drive_tune, 0.82, handbrake)
 	var wheelbase := 2.53
 	var yaw_rate := clampf(longitudinal * tan(front_angle) / wheelbase, -1.32, 1.32)
 	if is_on_floor():
@@ -94,6 +107,7 @@ func _physics_process(dt: float) -> void:
 		right = global_transform.basis.x
 		longitudinal = flat.dot(forward)
 		lateral = flat.dot(right) * exp(-grip * dt)
+	slip_amount = clampf(absf(lateral) / 6.0, 0.0, 1.0) if is_on_floor() else 0.0
 	velocity.x = forward.x * longitudinal + right.x * lateral
 	velocity.z = forward.z * longitudinal + right.z * lateral
 	velocity.y = maxf(velocity.y - 20.0 * dt, -25.0)
@@ -122,7 +136,23 @@ func _physics_process(dt: float) -> void:
 		knuckle.rotation.y = -front_angle
 	for hub in _hubs:
 		hub.rotation.x = -_travel
+	_update_damage_visuals()
 	_brake_light.emission_energy_multiplier = 1.7 if brake > 0.08 or handbrake > 0.08 else 0.28
+
+
+func _update_damage_visuals() -> void:
+	var amount := clampf(damage / 100.0, 0.0, 1.0)
+	if is_equal_approx(amount, _visual_damage):
+		return
+	_visual_damage = amount
+	_body_paint.albedo_color = _paint_color.lerp(_paint_color.darkened(0.35), amount)
+	_body_paint.roughness = lerpf(0.29, 0.74, amount)
+	_front_bumper.position.y = 0.58 - amount * 0.18
+	_front_bumper.rotation.z = amount * 0.14
+	for i in range(_front_lamps.size()):
+		_front_lamps[i].visible = amount < (0.32 if i == 0 else 0.68)
+	_hood_crease.visible = amount >= 0.28
+	_hood_crease.scale.y = maxf(0.4, amount * 1.4)
 
 
 func _build_car() -> void:
@@ -160,14 +190,17 @@ func _build_car() -> void:
 		Vector4(0.54, 0.63, 1.43, 1.50),
 		Vector4(0.64, 0.58, 1.41, 1.46)
 	], _body_paint)
-	_box(_body, Vector3(0.0, 0.58, -2.104), Vector3(1.48, 0.13, 0.043), trim)
+	_front_bumper = _box(_body, Vector3(0.0, 0.58, -2.104), Vector3(1.48, 0.13, 0.043), trim)
+	_hood_crease = _box(_body, Vector3(0.20, 0.895, -1.43), Vector3(0.075, 0.065, 0.64), trim)
+	_hood_crease.rotation.y = -0.57
+	_hood_crease.visible = false
 	_box(_body, Vector3(0.0, 0.56, 2.10), Vector3(1.49, 0.12, 0.05), trim)
 	_box(_body, Vector3(0.0, 0.71, -2.115), Vector3(0.58, 0.09, 0.035), trim)
 	_box(_body, Vector3(0.0, 0.73, 2.115), Vector3(0.31, 0.105, 0.028), plate)
 	_box(_body, Vector3(0.0, 0.56, -2.129), Vector3(0.25, 0.07, 0.022), plate)
 	for side in [-1.0, 1.0]:
 		var sign_x: float = side
-		_box(_body, Vector3(0.51 * sign_x, 0.71, -2.108), Vector3(0.28, 0.105, 0.048), head)
+		_front_lamps.append(_box(_body, Vector3(0.51 * sign_x, 0.71, -2.108), Vector3(0.28, 0.105, 0.048), head))
 		_box(_body, Vector3(0.686 * sign_x, 0.69, -2.094), Vector3(0.073, 0.064, 0.046), amber)
 		_box(_body, Vector3(0.52 * sign_x, 0.745, 2.091), Vector3(0.35, 0.108, 0.052), _brake_light)
 		_box(_body, Vector3(0.90 * sign_x, 0.50, 0.02), Vector3(0.04, 0.085, 1.64), trim)
