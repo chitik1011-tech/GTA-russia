@@ -79,8 +79,20 @@ adb logcat -d --pid="$pid" -v brief >"$out/game.txt"
 if grep -E 'FATAL EXCEPTION|Fatal signal|SCRIPT ERROR|Parse Error|ShaderGLES3: Program linking failed|shader failed to compile' "$out/game.txt"; then
   exit 1
 fi
-adb exec-out screencap -p >"$out/severograd-emulator.png"
-python3 ci/check-frame.py "$out/severograd-emulator.png"
+rendered_frame() {
+  local target="$1"
+  # Godot may report scene readiness while Android is still presenting a clear frame.
+  for attempt in $(seq 1 24); do
+    if timeout 8 adb exec-out screencap -p >"$target" && python3 ci/check-frame.py "$target" >"$target.check.txt" 2>&1; then
+      cat "$target.check.txt"
+      return 0
+    fi
+    sleep 2
+  done
+  cat "$target.check.txt" >&2
+  return 1
+}
+rendered_frame "$out/severograd-emulator.png"
 # Exercise the real on-screen buttons, not keyboard emulation.
 read -r move_x move_y car_x car_y gas_x gas_y < <(python3 - "$out/severograd-emulator.png" <<'PYTHON'
 import struct
@@ -117,8 +129,7 @@ wait_for_game_log() {
 wait_for_game_log GTA_RUSSIA_ENTERED_CAR
 adb shell input swipe "$gas_x" "$gas_y" "$gas_x" "$gas_y" 1400
 wait_for_game_log GTA_RUSSIA_DRIVING
-adb exec-out screencap -p >"$out/severograd-driving.png"
-python3 ci/check-frame.py "$out/severograd-driving.png"
+rendered_frame "$out/severograd-driving.png"
 echo 'Verified walking to the car, entering it, and accelerating via Android touch.'
 # Android BACK must transition the existing game process into pause and back out.
 # Compare log marker counts so an earlier resume cannot satisfy the new assertion.
