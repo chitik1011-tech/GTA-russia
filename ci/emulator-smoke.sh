@@ -44,6 +44,8 @@ for attempt in $(seq 1 300); do
 done
 "$booted" || { echo 'Emulator did not finish booting' >&2; exit 1; }
 adb shell input keyevent 82
+# Acknowledge Android's first-use full-screen tutorial only on this disposable AVD.
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb install "$apk"
 adb logcat -c
 component="$(adb shell cmd package resolve-activity --brief "$package" | tr -d '\r' | tail -n 1)"
@@ -72,4 +74,37 @@ if grep -E 'FATAL EXCEPTION|Fatal signal|SCRIPT ERROR|Parse Error' "$out/game.tx
 fi
 adb exec-out screencap -p >"$out/severograd-emulator.png"
 test -s "$out/severograd-emulator.png"
+# Exercise the real on-screen buttons, not keyboard emulation.
+read -r move_x move_y car_x car_y gas_x gas_y < <(python3 - "$out/severograd-emulator.png" <<'PYTHON'
+import struct
+import sys
+from pathlib import Path
+
+png = Path(sys.argv[1]).read_bytes()
+assert png.startswith(b"\x89PNG\r\n\x1a\n")
+width, height = struct.unpack_from(">II", png, 16)
+assert width > height, (width, height)
+scale = min(width / 1280, height / 720)
+left, top = (width - 1280 * scale) / 2, (height - 720 * scale) / 2
+print(*(round(x) for a, b in [(203, 560), (963, 647), (1195, 624)]
+        for x in (left + a * scale, top + b * scale)))
+PYTHON
+)
+adb shell input swipe "$move_x" "$move_y" "$move_x" "$move_y" 1250
+adb shell input swipe "$car_x" "$car_y" "$car_x" "$car_y" 140
+wait_for_game_log() {
+  local marker="$1"
+  for attempt in $(seq 1 12); do
+    adb logcat -d --pid="$pid" -v brief >"$out/game.txt"
+    grep -Fq "$marker" "$out/game.txt" && return 0
+    sleep 1
+  done
+  echo "Missing game state after touch: $marker" >&2
+  return 1
+}
+wait_for_game_log GTA_RUSSIA_ENTERED_CAR
+adb shell input swipe "$gas_x" "$gas_y" "$gas_x" "$gas_y" 1400
+wait_for_game_log GTA_RUSSIA_DRIVING
+adb exec-out screencap -p >"$out/severograd-driving.png"
+echo 'Verified walking to the car, entering it, and accelerating via Android touch.'
 echo 'APK installed, booted to the game, and stayed resumed on the API 35 x86_64 emulator.'

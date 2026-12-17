@@ -37,6 +37,7 @@ var weather := 0
 var paint_index := 0
 var tune_level := 0
 var in_car := false
+var _reported_driving := false
 var notice := ""
 var notice_for := 0.0
 
@@ -306,6 +307,9 @@ func _physics_process(delta: float) -> void:
 	else:
 		player.position = car.position
 		traffic.target = car
+		if OS.has_feature("android") and not _reported_driving and absf(car.speed_kmh()) > 5.0:
+			_reported_driving = true
+			print("GTA_RUSSIA_DRIVING")
 		if car.damage >= 100.0:
 			_notice("Машина повреждена. Возврат к старту.")
 			_recover()
@@ -394,6 +398,8 @@ func _toggle_car() -> void:
 func _set_driver(value: bool) -> void:
 	in_car = value
 	car.controlled = value
+	if value and OS.has_feature("android"):
+		print("GTA_RUSSIA_ENTERED_CAR")
 	player.visible = not value
 	player.collision_layer = 0 if value else 1
 	player.collision_mask = 0 if value else 1
