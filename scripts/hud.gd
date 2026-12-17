@@ -1,4 +1,6 @@
 extends CanvasLayer
+
+signal command_pressed(action: StringName)
 ## Screen-space cockpit and multitouch input for the Android build.
 
 const EXTENT := Vector2(1280.0, 720.0)
@@ -134,6 +136,11 @@ func _input(event: InputEvent) -> void:
 
 func _emit_action(action: StringName, pressed: bool) -> void:
 	if action == &"" or not InputMap.has_action(action):
+		return
+	# Discrete touch commands survive a full press/release between physics ticks.
+	if not CONTINUOUS.has(action) and action != &"pause":
+		if pressed:
+			command_pressed.emit(action)
 		return
 	var ev := InputEventAction.new()
 	ev.action = action

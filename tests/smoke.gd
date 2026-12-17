@@ -36,7 +36,9 @@ func _run() -> void:
 	Input.action_release("forward")
 	require(game.player.position.z < start.z - 1.0, "walk input moves the player")
 	game.player.position = game.car.position + Vector3(3.0, 0.1, 0.0)
-	game._toggle_car()
+	game.hud._emit_action(&"vehicle", true)
+	game.hud._emit_action(&"vehicle", false)
+	await frames(2)
 	require(game.in_car and game.car.controlled, "nearby car can be entered")
 	var car_start: Vector3 = game.car.position
 	Input.action_press("accelerate")

@@ -118,7 +118,6 @@ print(*(round(x) for a, b in [(203, 560), (963, 647), (1195, 624)]
 PYTHON
 )
 adb shell input swipe "$move_x" "$move_y" "$move_x" "$move_y" 1500
-adb shell input swipe "$car_x" "$car_y" "$car_x" "$car_y" 230
 wait_for_game_log() {
   local marker="$1" baseline="${2:-0}" observed
   for attempt in $(seq 1 12); do
@@ -134,8 +133,10 @@ wait_for_game_log() {
   echo "Missing game-state marker after input: $marker" >&2
   return 1
 }
+wait_for_game_log GTA_RUSSIA_WALKED
+adb shell input swipe "$car_x" "$car_y" "$car_x" "$car_y" 800
 wait_for_game_log GTA_RUSSIA_ENTERED_CAR
-adb shell input swipe "$gas_x" "$gas_y" "$gas_x" "$gas_y" 1400
+adb shell input swipe "$gas_x" "$gas_y" "$gas_x" "$gas_y" 2300
 wait_for_game_log GTA_RUSSIA_DRIVING
 rendered_frame "$out/severograd-driving.png"
 echo 'Verified walking to the car, entering it, and accelerating via Android touch.'

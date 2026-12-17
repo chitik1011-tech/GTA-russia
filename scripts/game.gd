@@ -47,6 +47,8 @@ var paint_index := 0
 var tune_level := 0
 var in_car := false
 var _reported_driving := false
+var _reported_walking := false
+var _touch_commands: Dictionary = {}
 var notice := ""
 var notice_for := 0.0
 
@@ -81,6 +83,7 @@ func _ready() -> void:
 	_make_effect()
 	hud = HudScript.new()
 	add_child(hud)
+	hud.command_pressed.connect(_queue_touch_command)
 	_make_pause()
 	_load_game()
 	_apply_graphics()
@@ -294,6 +297,7 @@ func _make_pause() -> void:
 	pause_menu.hide()
 
 func _toggle_pause() -> void:
+	_touch_commands.clear()
 	pause_menu.visible = not pause_menu.visible
 	get_tree().paused = pause_menu.visible
 	# Gameplay uses raw multitouch; standard menu controls need mouse emulation.
@@ -310,13 +314,13 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	if get_tree().paused:
 		return
-	if Input.is_action_just_pressed("vehicle"):
+	if _take_command(&"vehicle"):
 		_toggle_car()
-	if Input.is_action_just_pressed("garage"):
+	if _take_command(&"garage"):
 		_use_garage()
-	if Input.is_action_just_pressed("interact"):
+	if _take_command(&"interact"):
 		missions.interact(_focus(), in_car)
-	if Input.is_action_just_pressed("action") and not in_car:
+	if _take_command(&"action") and not in_car:
 		if combat.active:
 			combat.fire(player.position, -avatar.global_basis.z, _world_exclusions())
 			click.play()
@@ -400,6 +404,9 @@ func _move_player(delta: float) -> void:
 	player.velocity.z = move_toward(player.velocity.z, motion.z * 6.0, 30.0 * delta)
 	player.velocity.y = -0.5 if player.is_on_floor() else player.velocity.y - 20.0 * delta
 	player.move_and_slide()
+	if OS.has_feature("android") and not _reported_walking and player.position.distance_to(SPAWN) >= 1.0:
+		_reported_walking = true
+		print("GTA_RUSSIA_WALKED")
 	if motion.length_squared() > 0.01:
 		avatar.rotation.y = lerp_angle(avatar.rotation.y, atan2(-motion.x, -motion.z), delta * 15.0)
 		sprint_cycle += delta * 12.0
@@ -618,3 +625,12 @@ func _apply_graphics() -> void:
 	sun.shadow_enabled = graphics_mode > 0
 	if is_instance_valid(graphics_button):
 		graphics_button.text = "Графика: %s" % modes[graphics_mode]
+
+
+func _queue_touch_command(action: StringName) -> void:
+	if not get_tree().paused:
+		_touch_commands[action] = true
+
+func _take_command(action: StringName) -> bool:
+	var from_touch := _touch_commands.erase(action)
+	return from_touch or Input.is_action_just_pressed(action)
