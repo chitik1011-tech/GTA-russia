@@ -104,6 +104,33 @@ func _run() -> void:
 	game.missions.restore({})
 	game._load_game()
 	require(game.missions.stage == 10 and game.missions.courier_done and game.tune_level == 2, "expanded game state persists")
+
+	var nina := Vector3(-23.3, 0.17, -13.6)
+	var maks := Vector3(-12.2, 0.17, -21.8)
+	var device := Vector3(-23.5, 0.17, -23.8)
+	var cash_before_plaza: int = game.missions.cash
+	var story_before_plaza: int = game.missions.stage
+	game.player.position = nina
+	game._interact_with_city()
+	require(game.district.district_stage == 1 and game.district.line.begins_with("Нина"), "actual game interaction opens plaza story")
+	require(not game.district.try_interact(device, true), "plaza fixture cannot be read from a vehicle")
+	game.player.position = device
+	game._interact_with_city()
+	require(game.district.district_stage == 2, "interactive fixture unlocks a choice")
+	game.player.position = maks
+	game._interact_with_city()
+	require(game.district.district_stage == 4 and game.district._plaza_glow.visible, "community choice visibly turns on plaza lighting")
+	game.player.position = nina
+	game._interact_with_city()
+	require(game.missions.cash == cash_before_plaza, "community choice cannot also claim the cash")
+	game._save_game()
+	game.district.restore({})
+	game._load_game()
+	require(game.district.district_stage == 4 and game.district._plaza_glow.visible, "plaza choice and light survive save and relaunch")
+	game.district.restore({"stage": 2})
+	game._interact_with_city()
+	game._interact_with_city()
+	require(game.missions.cash == cash_before_plaza + 600 and game.missions.stage == story_before_plaza, "cash choice pays once without affecting main story")
 	game.queue_free()
 	await process_frame
 	if failures.is_empty():

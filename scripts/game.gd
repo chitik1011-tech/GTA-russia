@@ -6,6 +6,7 @@ const TrafficScript = preload("res://scripts/traffic.gd")
 const MissionScript = preload("res://scripts/missions.gd")
 const HudScript = preload("res://scripts/hud.gd")
 const CombatScript = preload("res://scripts/combat.gd")
+const DistrictScript = preload("res://scripts/district_scene.gd")
 const SAVE_PATH := "user://severograd-v1.json"
 const SPAWN := Vector3(0, 0.02, 0)
 const CAR_SPAWN := Vector3(2.4, 0, -6.5)
@@ -18,6 +19,7 @@ var car
 var traffic
 var missions
 var combat
+var district
 var capture_pressure := 0.0
 var hidden_time := 0.0
 var escaped_stage := -1
@@ -70,6 +72,9 @@ func _ready() -> void:
 	add_child(combat)
 	combat.finished.connect(_combat_finished)
 	missions.fight_requested.connect(_begin_combat)
+	district = DistrictScript.new()
+	add_child(district)
+	district.settled.connect(_district_settled)
 	traffic = TrafficScript.new()
 	add_child(traffic)
 	traffic.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -320,7 +325,7 @@ func _physics_process(delta: float) -> void:
 	if _take_command(&"garage"):
 		_use_garage()
 	if _take_command(&"interact"):
-		missions.interact(_focus(), in_car)
+		_interact_with_city()
 	if _take_command(&"action") and not in_car:
 		if combat.active:
 			combat.fire(player.position, -avatar.global_basis.z, _world_exclusions())
@@ -341,6 +346,7 @@ func _physics_process(delta: float) -> void:
 	if absf(_focus().x) > 183.0 or absf(_focus().z) > 183.0 or _focus().y < -8.0:
 		_recover()
 	missions.tick(delta, _focus(), in_car)
+	district.tick(delta, _focus(), not in_car)
 	combat.tick(delta, _focus(), in_car, _world_exclusions())
 	_update_pursuit(delta)
 	_update_camera(delta)
@@ -380,6 +386,12 @@ func _process(delta: float) -> void:
 		var story_position: Vector3 = missions.story_pin.position
 		marker = _focus().distance_to(story_position)
 		map_target = Vector2(story_position.x, story_position.z)
+	if not combat.active and missions.race_index < 0 and not district.hint.is_empty():
+		task = district.hint + " · «Задание» / F"
+		var district_goal: Vector2 = district.goal_position(_focus())
+		if district_goal.is_finite():
+			map_target = district_goal
+			marker = Vector2(_focus().x, _focus().z).distance_to(district_goal)
 	if not in_car and player.position.distance_to(car.position) < BOARDING_RADIUS:
 		task += "\nРядом машина: «Сесть» / E"
 	if _focus().distance_to(GARAGE) < 9.0:
@@ -516,7 +528,7 @@ func _save_game() -> void:
 	if file == null:
 		return
 	file.store_string(JSON.stringify({
-		"version": 1, "mission": missions.snapshot(), "clock": clock_hours,
+		"version": 1, "mission": missions.snapshot(), "district": district.snapshot(), "clock": clock_hours,
 		"paint": paint_index, "tune": tune_level, "graphics": graphics_mode,
 	}))
 	file.close()
@@ -530,6 +542,8 @@ func _load_game() -> void:
 		return
 	if data.get("mission") is Dictionary:
 		missions.restore(data.mission)
+	if data.get("district") is Dictionary:
+		district.restore(data.district)
 	clock_hours = clampf(float(data.get("clock", 15.0)), 0.0, 23.999)
 	paint_index = clampi(int(data.get("paint", 0)), 0, PAINTS.size() - 1)
 	tune_level = clampi(int(data.get("tune", 0)), 0, 3)
@@ -571,6 +585,8 @@ func _active_dialogue() -> String:
 		return notice
 	if combat.feedback_time > 0.0:
 		return combat.feedback
+	if district.line_left > 0.0:
+		return district.line
 	return missions.dialogue
 
 func _update_pursuit(delta: float) -> void:
@@ -637,3 +653,12 @@ func _queue_touch_command(action: StringName) -> void:
 func _take_command(action: StringName) -> bool:
 	var from_touch := _touch_commands.erase(action)
 	return from_touch or Input.is_action_just_pressed(action)
+
+func _interact_with_city() -> void:
+	if not combat.active and missions.race_index < 0 and district.try_interact(_focus(), in_car):
+		return
+	missions.interact(_focus(), in_car)
+
+func _district_settled(cash: int) -> void:
+	missions.cash += cash
+	_save_game()
