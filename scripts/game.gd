@@ -8,7 +8,8 @@ const HudScript = preload("res://scripts/hud.gd")
 const CombatScript = preload("res://scripts/combat.gd")
 const SAVE_PATH := "user://severograd-v1.json"
 const SPAWN := Vector3(0, 0.02, 0)
-const CAR_SPAWN := Vector3(2.4, 0, -7.5)
+const CAR_SPAWN := Vector3(2.4, 0, -6.5)
+const BOARDING_RADIUS := 8.0
 const GARAGE := Vector3(36, 0, 12)
 const PAINTS := [Color("#ac503c"), Color("#315e75"), Color("#b5a56d"), Color("#424756")]
 const WEATHER := ["Ясно", "Пасмурно", "Дождь"]
@@ -379,7 +380,7 @@ func _process(delta: float) -> void:
 		var story_position: Vector3 = missions.story_pin.position
 		marker = _focus().distance_to(story_position)
 		map_target = Vector2(story_position.x, story_position.z)
-	if not in_car and player.position.distance_to(car.position) < 5.7:
+	if not in_car and player.position.distance_to(car.position) < BOARDING_RADIUS:
 		task += "\nРядом машина: «Сесть» / E"
 	if _focus().distance_to(GARAGE) < 9.0:
 		task += "\nГараж: окраска и настройка / G"
@@ -423,7 +424,9 @@ func _toggle_car() -> void:
 	if combat.active and not in_car:
 		_notice("Сначала завершите задание или покиньте его район.")
 		return
-	if not in_car and player.position.distance_to(car.position) > 5.7:
+	if OS.has_feature("android"):
+		print("GTA_RUSSIA_BOARDING_REQUEST distance=", snappedf(player.position.distance_to(car.position), 0.1))
+	if not in_car and player.position.distance_to(car.position) >= BOARDING_RADIUS:
 		_notice("Подойдите к машине.")
 		return
 	if in_car and absf(car.speed_kmh()) > 22.0:
