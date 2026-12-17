@@ -157,7 +157,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install             "emulator" "system-images;android-35;google_apis;x86_64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install             "emulator" "system-images;android-35;default;x86_64"
           printf '%s\n' "$ANDROID_HOME/emulator" >>"$GITHUB_PATH"
           if [[ -c /dev/kvm && ! -w /dev/kvm ]]; then
             sudo chmod a+rw /dev/kvm

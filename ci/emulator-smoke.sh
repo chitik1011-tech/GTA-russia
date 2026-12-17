@@ -21,7 +21,7 @@ cleanup() {
 }
 trap cleanup EXIT
 printf 'no\n' | avdmanager create avd --force --name gta_smoke \
-  --package 'system-images;android-35;google_apis;x86_64' --device 'pixel_2' \
+  --package 'system-images;android-35;default;x86_64' --device 'pixel_2' \
   --path "$ANDROID_AVD_HOME/gta_smoke.avd" 2>&1 | tee "$out/avd-create.txt"
 emulator -list-avds | tee "$out/avd-list.txt"
 if ! grep -Fxq gta_smoke "$out/avd-list.txt"; then
@@ -53,7 +53,7 @@ adb shell wm size 720x1280
 adb shell wm density 240
 # Acknowledge Android's first-use full-screen tutorial only on this disposable AVD.
 adb shell settings put secure immersive_mode_confirmations confirmed
-adb install "$apk"
+adb install --no-incremental "$apk"
 adb logcat -c
 component="$(adb shell cmd package resolve-activity --brief "$package" | tr -d '\r' | tail -n 1)"
 [[ "$component" == "$package/"* ]]
@@ -71,6 +71,22 @@ for attempt in $(seq 1 100); do
   sleep 1
 done
 "$ready" || { echo 'Game never reported scene readiness' >&2; exit 1; }
+# Slow software-emulated runners can leave the Home launcher behind the game
+# with an unrelated ANR dialog. Stop only that known launcher on this disposable AVD.
+home_app="$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -n 1 | cut -d / -f 1)"
+case "$home_app" in
+  com.android.launcher3|com.google.android.apps.nexuslauncher) adb shell am force-stop "$home_app" ;;
+esac
+focused=false
+for attempt in $(seq 1 30); do
+  adb shell dumpsys window windows >"$out/windows.txt"
+  if grep 'mCurrentFocus=' "$out/windows.txt" | grep -Fq "$package/"; then
+    focused=true
+    break
+  fi
+  sleep 1
+done
+"$focused" || { echo 'Game never received Android window focus' >&2; exit 1; }
 sleep 8
 [[ "$(adb shell pidof -s "$package" | tr -d '\r')" == "$pid" ]]
 adb shell dumpsys activity activities >"$out/activities.txt"
@@ -109,8 +125,8 @@ print(*(round(x) for a, b in [(203, 560), (963, 647), (1195, 624)]
         for x in (left + a * scale, top + b * scale)))
 PYTHON
 )
-adb shell input swipe "$move_x" "$move_y" "$move_x" "$move_y" 1250
-adb shell input swipe "$car_x" "$car_y" "$car_x" "$car_y" 140
+adb shell input swipe "$move_x" "$move_y" "$move_x" "$move_y" 1500
+adb shell input swipe "$car_x" "$car_y" "$car_x" "$car_y" 230
 wait_for_game_log() {
   local marker="$1" baseline="${2:-0}" observed
   for attempt in $(seq 1 12); do
