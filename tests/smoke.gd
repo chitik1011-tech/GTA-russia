@@ -1,0 +1,69 @@
+extends SceneTree
+## Runs the integrated project entry scene. The CI runner uses isolated Godot data.
+const World = preload("res://main.tscn")
+
+var failures: PackedStringArray = []
+var fixed_steps: int = 0
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func require(condition: bool, label: String) -> void:
+	if not condition:
+		failures.append(label)
+		printerr("CHECK FAILED: ", label)
+
+func frames(count: int) -> void:
+	for i in range(count):
+		await physics_frame
+		await process_frame
+		fixed_steps += 1
+
+func _run() -> void:
+	var game = World.instantiate()
+	root.add_child(game)
+	await frames(9)
+	require(game.player.is_on_floor(), "player stands on actual city collision")
+	require(game.camera.current, "main scene has an active 3D camera")
+	require(game.hud != null and game.traffic != null, "HUD and living city created")
+	var start: Vector3 = game.player.position
+	Input.action_press("forward")
+	await frames(35)
+	Input.action_release("forward")
+	require(game.player.position.z < start.z - 1.0, "walk input moves the player")
+	game.player.position = game.car.position + Vector3(3.0, 0.1, 0.0)
+	game._toggle_car()
+	require(game.in_car and game.car.controlled, "nearby car can be entered")
+	var car_start: Vector3 = game.car.position
+	Input.action_press("accelerate")
+	await frames(60)
+	Input.action_release("accelerate")
+	require(game.car.speed_kmh() > 5.0 and game.car.position.z < car_start.z - 1.0, "car accelerates along the road")
+	game._set_driver(false)
+	require(not game.in_car and game.player.visible, "can return to on-foot mode")
+	game.missions.restore({})
+	game.missions.interact(Vector3(0, 0, -36), false)
+	game.missions.interact(Vector3(72, 0, -36), false)
+	require(game.missions.stage == 2 and game.missions.wanted == 1, "story reward and police state advance")
+	game.missions.interact(Vector3(72, 0, 108), false)
+	require(game.missions.stage == 2, "pursuit stage requires a vehicle")
+	game.missions.interact(Vector3(72, 0, 108), true)
+	game.missions.interact(Vector3(-72, 0, 108), true)
+	game.missions.interact(Vector3(-36, 0, 0), false)
+	require(game.missions.stage == 5 and game.missions.wanted == 0, "story resolves and clears wanted level")
+	game.missions.interact(Vector3(0, 0, 72), true)
+	for gate in [Vector3(36, 0, 72), Vector3(36, 0, 144), Vector3(-36, 0, 144), Vector3(-36, 0, 72), Vector3(0, 0, 72)]:
+		game.missions.tick(1.0, gate, true)
+	require(game.missions.race_best > 0.0, "checkpoint race completes and sets record")
+	game._save_game()
+	game.missions.restore({})
+	game._load_game()
+	require(game.missions.stage == 5 and game.missions.race_best > 0.0, "save is read back through game session")
+	game.queue_free()
+	await process_frame
+	if failures.is_empty():
+		print("GTA_RUSSIA_SMOKE_PASS (%d physics steps)" % fixed_steps)
+		quit(0)
+	else:
+		print("GTA_RUSSIA_SMOKE_FAIL: ", failures)
+		quit(1)
