@@ -231,6 +231,8 @@ func _draw_hud() -> void:
 	if wanted > 0:
 		_text("РОЗЫСК", Vector2(155, 108), 13, C_ALERT)
 
+	_draw_map()
+
 	if not objective.is_empty():
 		var lines := _wrap(objective, 21, 494, 2)
 		_panel(Rect2(377, 24, 526, 65 + 25 * maxi(0, lines.size() - 1)))
@@ -264,6 +266,35 @@ func _draw_hud() -> void:
 			_draw_control(def)
 	else:
 		_text("WASD / стрелки   •   E / F   •   Esc", Vector2(22, 693), 14, C_MUTED)
+
+func _draw_map() -> void:
+	var panel := Rect2(24, 136, 155, 159)
+	_panel(panel)
+	_text("СЕВЕРОГРАД", panel.position + Vector2(11, 19), 12, C_MUTED)
+	var map := Rect2(panel.position + Vector2(14, 28), Vector2(126, 118))
+	_view.draw_rect(map, Color(0.13, 0.20, 0.21, 0.94))
+	for i in range(1, 10):
+		var x := map.position.x + map.size.x * float(i) / 10.0
+		var y := map.position.y + map.size.y * float(i) / 10.0
+		_view.draw_line(Vector2(x, map.position.y), Vector2(x, map.end.y), C_LINE, 1.0)
+		_view.draw_line(Vector2(map.position.x, y), Vector2(map.end.x, y), C_LINE, 1.0)
+	var pos: Vector2 = _state.get("map_player", Vector2.ZERO)
+	var goal: Vector2 = _state.get("map_target", Vector2(INF, INF))
+	var player := _map_point(pos, map)
+	if goal.is_finite():
+		var marker := _map_point(goal, map)
+		var hue := C_ALERT if _state.get("map_race", false) else C_ACCENT
+		_view.draw_line(player, marker, Color(hue, 0.55), 1.8, true)
+		_view.draw_circle(marker, 5.0, hue, true, -1.0, true)
+	var angle := -float(_state.get("map_heading", 0.0))
+	var tip := Vector2(0, -7).rotated(angle)
+	var left := Vector2(-4, 5).rotated(angle)
+	var right := Vector2(4, 5).rotated(angle)
+	_view.draw_colored_polygon(PackedVector2Array([player + tip, player + left, player + right]), C_INK)
+
+func _map_point(world: Vector2, map: Rect2) -> Vector2:
+	var fraction := (world + Vector2(180.0, 180.0)) / 360.0
+	return map.position + fraction.clamp(Vector2.ZERO, Vector2.ONE) * map.size
 
 func _draw_control(def: Array) -> void:
 	var rect := _button_rect(def)

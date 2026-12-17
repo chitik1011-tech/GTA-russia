@@ -27,6 +27,7 @@ var garage_marker: Node3D
 var rain: GPUParticles3D
 var ring: MeshInstance3D
 var click: AudioStreamPlayer
+var engine: AudioStreamPlayer
 var sprint_cycle := 0.0
 var heading := 0.0
 var clock_hours := 15.0
@@ -216,6 +217,26 @@ func _make_effect() -> void:
 	wave.data = bytes
 	click.stream = wave
 	add_child(click)
+	engine = AudioStreamPlayer.new()
+	var loop := AudioStreamWAV.new()
+	loop.format = AudioStreamWAV.FORMAT_16_BITS
+	loop.mix_rate = 22050
+	loop.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	loop.loop_end = 22050
+	var samples := PackedByteArray()
+	samples.resize(44100)
+	for i in range(22050):
+		var t := float(i) / 22050.0
+		var cycle := TAU * t
+		var mix_sample := 1350.0 * sin(cycle * 34.0) + 580.0 * sin(cycle * 68.0)
+		mix_sample += 300.0 * sin(cycle * 103.0) * (0.65 + 0.35 * sin(cycle * 17.0))
+		samples.encode_s16(i * 2, int(mix_sample))
+	loop.data = samples
+	engine.stream = loop
+	engine.volume_db = -48.0
+	add_child(engine)
+	if DisplayServer.get_name() != "headless":
+		engine.play()
 
 func _make_pause() -> void:
 	pause_menu = CanvasLayer.new()
@@ -256,6 +277,9 @@ func _make_pause() -> void:
 func _toggle_pause() -> void:
 	pause_menu.visible = not pause_menu.visible
 	get_tree().paused = pause_menu.visible
+	# Gameplay uses raw multitouch; standard menu controls need mouse emulation.
+	Input.emulate_mouse_from_touch = pause_menu.visible
+	engine.stream_paused = pause_menu.visible
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause") and not event.is_echo():
@@ -295,6 +319,9 @@ func _process(delta: float) -> void:
 	if get_tree().paused:
 		return
 	elapsed += delta
+	var drive_speed: float = absf(car.speed_kmh())
+	engine.pitch_scale = lerpf(0.74, 1.77, clampf(drive_speed / 120.0, 0.0, 1.0))
+	engine.volume_db = move_toward(engine.volume_db, -14.0 if in_car else -55.0, delta * 66.0)
 	clock_hours = fposmod(clock_hours + delta * 0.015, 24.0)
 	weather = int(elapsed / 105.0) % WEATHER.size()
 	_update_atmosphere()
@@ -312,10 +339,15 @@ func _process(delta: float) -> void:
 		_save_game()
 	var task: String = missions.objective
 	var marker := -1.0
+	var map_target := Vector2(INF, INF)
 	if missions.race_index >= 0 and missions.race_pin.visible:
-		marker = _focus().distance_to(missions.race_pin.position)
+		var race_position: Vector3 = missions.race_pin.position
+		marker = _focus().distance_to(race_position)
+		map_target = Vector2(race_position.x, race_position.z)
 	elif missions.story_pin.visible:
-		marker = _focus().distance_to(missions.story_pin.position)
+		var story_position: Vector3 = missions.story_pin.position
+		marker = _focus().distance_to(story_position)
+		map_target = Vector2(story_position.x, story_position.z)
 	if not in_car and player.position.distance_to(car.position) < 5.7:
 		task += "\nРядом машина: «Сесть» / E"
 	if _focus().distance_to(GARAGE) < 9.0:
@@ -326,6 +358,9 @@ func _process(delta: float) -> void:
 		"cash": missions.cash, "wanted": missions.wanted,
 		"weather": WEATHER[weather], "time": "%02d:%02d" % [int(clock_hours), int(fmod(clock_hours, 1.0) * 60)],
 		"marker_distance": marker,
+		"map_player": Vector2(_focus().x, _focus().z).snapped(Vector2.ONE),
+		"map_target": map_target, "map_race": missions.race_index >= 0,
+		"map_heading": snappedf(car.rotation.y if in_car else avatar.rotation.y, 0.065),
 	})
 
 func _move_player(delta: float) -> void:
@@ -461,3 +496,12 @@ func _notification(what: int) -> void:
 		return
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_save_game()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST and is_instance_valid(pause_menu):
+		_toggle_pause()
+
+func _exit_tree() -> void:
+	if is_instance_valid(engine):
+		engine.stop()
+	if is_instance_valid(click):
+		click.stop()
+	Input.emulate_mouse_from_touch = false

@@ -26,6 +26,10 @@ func _run() -> void:
 	require(game.player.is_on_floor(), "player stands on actual city collision")
 	require(game.camera.current, "main scene has an active 3D camera")
 	require(game.hud != null and game.traffic != null, "HUD and living city created")
+	game._toggle_pause()
+	require(paused and game.pause_menu.visible and Input.emulate_mouse_from_touch, "pause menu accepts mobile touch")
+	game._toggle_pause()
+	require(not paused and not Input.emulate_mouse_from_touch, "raw multitouch restored after pause")
 	var start: Vector3 = game.player.position
 	Input.action_press("forward")
 	await frames(35)

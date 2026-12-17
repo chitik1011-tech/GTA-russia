@@ -4,13 +4,26 @@ apk="${1:?APK required}"
 out="${2:?log directory required}"
 package="${3:?package required}"
 mkdir -p "$out"
+# sdkmanager/avdmanager and emulator may otherwise pick different SDK homes.
+export ANDROID_USER_HOME="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/severograd-android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+unset ANDROID_SDK_HOME
+mkdir -p "$ANDROID_AVD_HOME"
 # Do not leave an emulator behind when an assertion fails.
 cleanup() {
   timeout 12 adb logcat -d -v brief >"$out/logcat.txt" 2>&1 || true
   timeout 8 adb emu kill >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
-echo no | avdmanager create avd --force --name gta_smoke --package 'system-images;android-35;google_apis;x86_64' --device 'pixel_2'
+printf 'no\n' | avdmanager create avd --force --name gta_smoke \
+  --package 'system-images;android-35;google_apis;x86_64' --device 'pixel_2' \
+  --path "$ANDROID_AVD_HOME/gta_smoke.avd" 2>&1 | tee "$out/avd-create.txt"
+emulator -list-avds | tee "$out/avd-list.txt"
+if ! grep -Fxq gta_smoke "$out/avd-list.txt"; then
+  ls -la "$ANDROID_AVD_HOME" >&2
+  echo 'Emulator could not locate the newly created AVD.' >&2
+  exit 1
+fi
 accel=()
 if [[ ! -w /dev/kvm ]] || ! emulator -accel-check | grep -Eq 'KVM .* (usable|working)'; then
   accel=(-accel off)
@@ -19,7 +32,10 @@ emulator -avd gta_smoke -no-window -no-audio -no-snapshot -no-boot-anim -gpu swi
 emu_pid=$!
 booted=false
 for attempt in $(seq 1 300); do
-  kill -0 "$emu_pid"
+  if ! kill -0 "$emu_pid" 2>/dev/null; then
+    tail -n 100 "$out/emulator.txt" >&2
+    exit 1
+  fi
   if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
     booted=true
     break
